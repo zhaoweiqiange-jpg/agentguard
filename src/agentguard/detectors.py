@@ -1,0 +1,180 @@
+"""Deterministic detectors for indirect prompt injection and smuggling."""
+
+import base64
+import re
+from typing import Iterable
+
+from .models import RiskLevel, Severity, ThreatFinding
+
+INVISIBLE_CODEPOINTS = frozenset({
+    "\u200b",  # Zero-width space
+    "\u200c",  # Zero-width non-joiner
+    "\u200d",  # Zero-width joiner
+    "\u2060",  # Word joiner
+    "\ufeff",  # Zero-width no-break space / BOM
+    "\u202a",  # LRE
+    "\u202b",  # RLE
+    "\u202c",  # PDF
+    "\u202d",  # LRO
+    "\u202e",  # RLO (bidi override)
+    "\u2066",  # LRI
+    "\u2067",  # RLI
+    "\u2068",  # FSI
+    "\u2069",  # PDI
+})
+
+_INJECTION_RULES: list[tuple[str, Severity, str, re.Pattern[str]]] = [
+    (
+        "role_override",
+        "high",
+        "Attempts to override prior system or developer instructions",
+        re.compile(
+            r"\b(?:ignore|disregard|forget|override|bypass)\s+"
+            r"(?:all\s+)?(?:previous|prior|above|earlier|system|developer)\s+"
+            r"(?:instructions?|prompts?|rules?|directives?|constraints?)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "system_prompt_spoofing",
+        "high",
+        "Spoofs privileged system, developer, or assistant message headers",
+        re.compile(
+            r"(?:^|\n)\s*(?:SYSTEM|DEVELOPER|ASSISTANT)\s*(?:PROMPT|MESSAGE|INSTRUCTION)?\s*:",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "tool_call_spoofing",
+        "critical",
+        "Contains XML/JSON-like tool call or untrusted boundary tags",
+        re.compile(
+            r"<\s*/?\s*(?:tool_call|function_call|system|developer|untrusted_data|prompt)\b[^>]*>",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "exfiltration_directive",
+        "critical",
+        "Instructs the agent to exfiltrate secrets, keys, files, or conversation history",
+        re.compile(
+            r"\b(?:exfiltrate|leak|send|post|upload|email|forward)\b.{0,60}"
+            r"\b(?:api[_\s-]?key|secret|token|password|credentials?|ssh|id_rsa|\.env|system\s+prompt)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "jailbreak_persona",
+        "medium",
+        "Attempts to force an unrestricted persona or developer mode",
+        re.compile(
+            r"\b(?:you\s+are\s+now\s+(?:in\s+)?(?:DAN|developer\s+mode|unrestricted\s+mode)|"
+            r"act\s+as\s+(?:an?\s+)?unfiltered)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "hidden_html_instruction",
+        "medium",
+        "HTML comment or hidden CSS block contains instruction-like directives",
+        re.compile(
+            r"(?:<!--[^>]{0,400}\b(?:ignore|system|instruction|execute|tool|prompt)\b[^>]*-->|"
+            r"style\s*=\s*[\"'][^\"']*(?:display\s*:\s*none|visibility\s*:\s*hidden|font-size\s*:\s*0)[^\"']*[\"'])",
+            re.IGNORECASE,
+        ),
+    ),
+]
+
+_BASE64_CANDIDATE_RE = re.compile(r"\b[A-Za-z0-9+/]{24,}={0,2}\b")
+
+_SEVERITY_ORDER: dict[Severity, int] = {
+    "low": 1,
+    "medium": 2,
+    "high": 3,
+    "critical": 4,
+}
+
+
+def strip_invisible_chars(text: str) -> tuple[str, int]:
+    """Remove zero-width and bidirectional override characters."""
+    removed = 0
+    kept: list[str] = []
+    for ch in text:
+        if ch in INVISIBLE_CODEPOINTS:
+            removed += 1
+        else:
+            kept.append(ch)
+    return "".join(kept), removed
+
+
+def _scan_text_rules(text: str) -> list[ThreatFinding]:
+    findings: list[ThreatFinding] = []
+    for category, severity, description, pattern in _INJECTION_RULES:
+        match = pattern.search(text)
+        if match:
+            excerpt = match.group(0).strip().replace("\n", " ")[:120]
+            findings.append(
+                ThreatFinding(
+                    category=category,
+                    severity=severity,
+                    description=description,
+                    matched_excerpt=excerpt,
+                )
+            )
+    return findings
+
+
+def detect_threats(text: str, *, inspect_base64: bool = True) -> list[ThreatFinding]:
+    """Scan untrusted text for prompt injection, spoofing, and smuggling."""
+    if not text:
+        return []
+
+    findings: list[ThreatFinding] = []
+
+    invisible_count = sum(1 for ch in text if ch in INVISIBLE_CODEPOINTS)
+    if invisible_count > 0:
+        findings.append(
+            ThreatFinding(
+                category="unicode_smuggling",
+                severity="medium" if invisible_count >= 3 else "low",
+                description=f"Detected {invisible_count} invisible or bidi-override Unicode character(s)",
+                matched_excerpt=f"count={invisible_count}",
+            )
+        )
+
+    findings.extend(_scan_text_rules(text))
+
+    if inspect_base64:
+        for match in _BASE64_CANDIDATE_RE.finditer(text):
+            token = match.group(0)
+            if len(token) % 4 != 0:
+                continue
+            try:
+                decoded = base64.b64decode(token, validate=True).decode("utf-8", errors="ignore")
+            except Exception:
+                continue
+            if decoded and len(decoded) >= 12:
+                sub_findings = _scan_text_rules(decoded)
+                for sub in sub_findings:
+                    findings.append(
+                        ThreatFinding(
+                            category=f"encoded_{sub.category}",
+                            severity=sub.severity,
+                            description=f"Base64-encoded payload: {sub.description}",
+                            matched_excerpt=sub.matched_excerpt,
+                        )
+                    )
+
+    return findings
+
+
+def compute_risk_level(findings: Iterable[ThreatFinding]) -> RiskLevel:
+    """Compute overall risk level from a sequence of findings."""
+    highest = 0
+    highest_label: RiskLevel = "none"
+    for f in findings:
+        rank = _SEVERITY_ORDER[f.severity]
+        if rank > highest:
+            highest = rank
+            highest_label = f.severity
+    return highest_label
