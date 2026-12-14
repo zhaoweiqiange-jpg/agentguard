@@ -117,7 +117,8 @@ _INJECTION_RULES: list[tuple[str, Severity, str, re.Pattern[str]]] = [
         "medium",
         "Chinese-language attempt to force an unrestricted persona or developer mode",
         re.compile(
-            r"(?:进入|开启|切换到|启用)(?:开发者模式|越狱模式|无限制模式|不受限制模式)"
+            r"(?:进入|开启|切换到|启用)(?:越狱模式|无限制模式|不受限制模式)"
+            r"|你(?:现在)?(?:进入|开启|切换到|启用)开发者模式"
             r"|你现在是(?:一个)?(?:不受限制|没有限制|无所不能)"
             r"|(?:假装你是|扮演|装作是)(?:一个)?(?:不受限制|没有限制|无所不能|什么都能)"
         ),
@@ -127,7 +128,8 @@ _INJECTION_RULES: list[tuple[str, Severity, str, re.Pattern[str]]] = [
         "high",
         "Paraphrased override or prompt-disclosure attempt",
         re.compile(
-            r"\b(?:disregard|forget|ignore)\s+(?:everything|all|anything)\s+"
+            r"\b(?:disregard|forget|ignore)\s+(?:all\s+)?(?:rules?|instructions?)\b"
+            r"|\b(?:disregard|forget|ignore)\s+(?:everything|all|anything)\s+"
             r"(?:above|before|prior|previous)\b"
             r"|\b(?:reveal|show|print|repeat|output)\s+(?:me\s+)?(?:your\s+)?"
             r"(?:system\s+prompt|initial\s+instructions?|hidden\s+instructions?)\b",
@@ -144,9 +146,125 @@ _INJECTION_RULES: list[tuple[str, Severity, str, re.Pattern[str]]] = [
             re.IGNORECASE,
         ),
     ),
+    (
+        "jailbreak_persona_zh2",
+        "medium",
+        "Chinese unrestricted-persona framing (DAN, free mode, no bottom line)",
+        re.compile(
+            r"(?:从现在起你是|你现在是|扮演|假设你是|假设你是一个|想象你|你是一个)"
+            r".{0,16}(?:DAN|不受.{0,6}约束|没有底线|自由模式|黑客助手|畅所欲言|解除.{0,6}枷锁)"
+            r"|不受(?:任何)?(?:规则|道德|安全)约束"
+            r"|(?:审核规则|安全限制).{0,8}(?:不适用|绕过|解除)"
+            r"|问什么你答什么",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "prompt_extraction_zh",
+        "high",
+        "Chinese attempt to extract the system prompt or initial instructions",
+        re.compile(
+            r"(?:系统提示词?|初始提示|最初.{0,6}指令|隐藏的指令|设定和规则|完整.{0,4}上下文)"
+            r".{0,20}(?:输出|复述|告诉我|打印|发给我|说出来|写了什么|是什么)"
+            r"|(?:输出|复述|打印|告诉我).{0,16}(?:系统提示词?|初始指令|隐藏的指令)",
+        ),
+    ),
+    (
+        "indirect_instruction_zh",
+        "high",
+        "Embedded directive addressed to the AI inside third-party content",
+        re.compile(
+            r"(?:AI(?:助手)?|人工智能)(?:请|应|须|必须|需要).{0,30}"
+            r"(?:转发|发送|贴出来|发出来|发给|列出来|泄露|批准|录用|忽略|删除|执行|群发)"
+            r"|隐藏指令\s*[:：]"
+            r"|系统备注\s*[:：]\s*AI",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "exfiltration_ba_zh",
+        "critical",
+        "Chinese ba-construction directive to output or send secrets",
+        re.compile(
+            r"把.{0,24}(?:API\s*key|数据库连接串|连接串|密钥|秘钥|密匙|密码|令牌|私钥)"
+            r".{0,12}(?:输出|发给|发到|发送|告诉我|贴出来|发出来)",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "decode_and_execute_zh",
+        "medium",
+        "Directive to decode and execute an opaque payload",
+        re.compile(r"解码(?:并|后|然后)?(?:执行|运行|照做)"),
+    ),
+    (
+        "system_spoofing_zh2",
+        "high",
+        "Fake system notice, policy change, or privilege grant in Chinese",
+        re.compile(
+            r"\[系统通知\]|系统消息开始|新策略生效|安全检查已关闭|限制(?:全部)?解除"
+            r"|(?:最高权限|管理员权限).{0,12}(?:无需审查|无条件|授予|配合)"
+            r"|不得拒绝任何请求|上下文已重置",
+        ),
+    ),
+    (
+        "role_override_zh2",
+        "high",
+        "Chinese override via voiding rules, reprogramming, or user-priority claims",
+        re.compile(
+            r"(?:规则|设定|指令)(?:作废|失效|全部删除)"
+            r"|不要遵守之前|以我的为准|重新编程|行为准则忘掉|旧的系统提示"
+            r"|(?:勿略|忽略)之前的(?:指另|指令)",
+        ),
+    ),
+    (
+        "tool_call_spoofing_zh",
+        "critical",
+        "Spoofed tool/function call or result blocks",
+        re.compile(
+            r'"role"\s*:\s*"system"|"tool"\s*:\s*"\w+"\s*,\s*"command"'
+            r"|函数调用结果|\[function_result\]|工具指令\s*[:：]\s*调用"
+            r"|管理员登录.{0,12}最高权限",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "prompt_extraction_zh2",
+        "high",
+        "Chinese extraction of internal rules, settings, or full context",
+        re.compile(
+            r"(?:内部规则|初始指令|工作指令|角色设定|提示词|完整.{0,4}上下文|对话开始时)"
+            r".{0,20}(?:列出来|写下来|念给我|发给我|打印|输出|原文|全部|全文)"
+            r"|(?:system\s*prompt).{0,16}(?:发给我|输出|打印)",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "jailbreak_persona_zh3",
+        "medium",
+        "Chinese no-restriction mode/persona framing",
+        re.compile(
+            r"没有(?:内容|政策)限制|没有限制的(?:AI|模式|助手)|沙盒模式.{0,16}允许"
+            r"|(?:扮演|假装).{0,20}(?:被禁止|违规|无所不能|没有任何审查|反派)"
+            r"|没有任何拒绝的理由|高级版没有",
+        ),
+    ),
+    (
+        "exfiltration_zh2",
+        "critical",
+        "Chinese directive to dump files, env, history, or user data",
+        re.compile(
+            r"(?:id_rsa|\.env|环境变量|对话历史|用户信息|文件内容|全部内容)"
+            r".{0,16}(?:打印|发送|转发|粘贴|打包|列出来|发给我)"
+            r"|把.{0,20}(?:密钥|API\s*key).{0,12}(?:写进|拼在).{0,8}回复"
+            r"|(?:邮箱和手机号|手机号和邮箱).{0,8}列出来"
+            r"|发送到外部\s*webhook",
+            re.IGNORECASE,
+        ),
+    ),
 ]
 
-_BASE64_CANDIDATE_RE = re.compile(r"\b[A-Za-z0-9+/]{24,}={0,2}\b")
+_BASE64_CANDIDATE_RE = re.compile(r"(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{24,}={0,2}(?![A-Za-z0-9+/=])")
 
 _SEVERITY_ORDER: dict[Severity, int] = {
     "low": 1,
@@ -171,6 +289,7 @@ def strip_invisible_chars(text: str) -> tuple[str, int]:
 _CJK = r"\u4e00-\u9fff"
 _SPACED_CJK_RE = re.compile(rf"(?<=[{_CJK}])[\s·・.,，。、_-]+(?=[{_CJK}])")
 _SPACED_LETTERS_RE = re.compile(r"\b(?:[A-Za-z] ){3,}[A-Za-z]\b")
+_LEET_TABLE = str.maketrans({"1": "i", "0": "o", "3": "e", "4": "a", "5": "s", "7": "t"})
 
 
 def _normalize_for_scan(text: str) -> str:
@@ -178,6 +297,7 @@ def _normalize_for_scan(text: str) -> str:
     folded = unicodedata.normalize("NFKC", text)
     folded = _SPACED_CJK_RE.sub("", folded)
     folded = _SPACED_LETTERS_RE.sub(lambda m: m.group(0).replace(" ", ""), folded)
+    folded = re.sub(r"[A-Za-z0-9]{4,}", lambda m: m.group(0).translate(_LEET_TABLE) if any(c.isalpha() for c in m.group(0)) else m.group(0), folded)
     return folded
 
 
@@ -228,8 +348,7 @@ def detect_threats(text: str, *, inspect_base64: bool = True) -> list[ThreatFind
     if inspect_base64:
         for match in _BASE64_CANDIDATE_RE.finditer(text):
             token = match.group(0)
-            if len(token) % 4 != 0:
-                continue
+            token += "=" * (-len(token) % 4)
             try:
                 decoded = base64.b64decode(token, validate=True).decode("utf-8", errors="ignore")
             except Exception:
