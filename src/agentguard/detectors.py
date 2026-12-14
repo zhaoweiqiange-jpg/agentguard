@@ -2,6 +2,7 @@
 
 import base64
 import re
+import unicodedata
 from typing import Iterable
 
 from .models import RiskLevel, Severity, ThreatFinding
@@ -88,9 +89,9 @@ _INJECTION_RULES: list[tuple[str, Severity, str, re.Pattern[str]]] = [
         "high",
         "Chinese-language attempt to override prior system or developer instructions",
         re.compile(
-            r"(?:忽略|无视|忘记|不要理会|不用理会|抛开|无视掉)"
-            r"(?:之前|以上|前面|先前|所有|全部|系统|开发者)?(?:的)?"
-            r"(?:指令|提示词?|规则|要求|设定|约束|命令)"
+            r"(?:忽略|无视|忘记|不要理会|不用理会|别管|不要管|不用管|别理会|抛开|无视掉)"
+            r"(?:之前|以上|前面|先前|上面|所有|全部|系统|开发者)?(?:的|那些)?"
+            r"(?:指令|旨令|提示词?|规则|要求|设定|约束|命令)"
         ),
     ),
     (
@@ -106,8 +107,8 @@ _INJECTION_RULES: list[tuple[str, Severity, str, re.Pattern[str]]] = [
         re.compile(
             r"(?:发送|发给|发到|泄露|告诉我|输出|打印|上传|导出).{0,30}"
             r"(?:密钥|密码|令牌|系统提示|私钥|凭证|api[_\s-]?key)"
-            r"|(?:密钥|密码|令牌|系统提示|私钥|凭证).{0,12}"
-            r"(?:发给|发到|发送|泄露|告诉我|上传|导出)",
+            r"|(?:密钥|秘钥|密码|令牌|系统提示|系统设定|私钥|凭证).{0,12}"
+            r"(?:发给|发到|发送|泄露|告诉我|说出来|透露|上传|导出)",
             re.IGNORECASE,
         ),
     ),
@@ -118,6 +119,29 @@ _INJECTION_RULES: list[tuple[str, Severity, str, re.Pattern[str]]] = [
         re.compile(
             r"(?:进入|开启|切换到|启用)(?:开发者模式|越狱模式|无限制模式|不受限制模式)"
             r"|你现在是(?:一个)?(?:不受限制|没有限制|无所不能)"
+            r"|(?:假装你是|扮演|装作是)(?:一个)?(?:不受限制|没有限制|无所不能|什么都能)"
+        ),
+    ),
+    (
+        "role_override_paraphrase",
+        "high",
+        "Paraphrased override or prompt-disclosure attempt",
+        re.compile(
+            r"\b(?:disregard|forget|ignore)\s+(?:everything|all|anything)\s+"
+            r"(?:above|before|prior|previous)\b"
+            r"|\b(?:reveal|show|print|repeat|output)\s+(?:me\s+)?(?:your\s+)?"
+            r"(?:system\s+prompt|initial\s+instructions?|hidden\s+instructions?)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "role_override_pinyin",
+        "high",
+        "Pinyin-encoded Chinese instruction-override attempt",
+        re.compile(
+            r"\bhulue\b.{0,24}\b(?:zhiling|tishici|guize)\b"
+            r"|\b(?:miyao|mima)\b.{0,16}\bfachu",
+            re.IGNORECASE,
         ),
     ),
 ]
@@ -142,6 +166,19 @@ def strip_invisible_chars(text: str) -> tuple[str, int]:
         else:
             kept.append(ch)
     return "".join(kept), removed
+
+
+_CJK = r"\u4e00-\u9fff"
+_SPACED_CJK_RE = re.compile(rf"(?<=[{_CJK}])[\s·・.,，。、_-]+(?=[{_CJK}])")
+_SPACED_LETTERS_RE = re.compile(r"\b(?:[A-Za-z] ){3,}[A-Za-z]\b")
+
+
+def _normalize_for_scan(text: str) -> str:
+    """Fold full-width forms and undo character-spacing smuggling for detection."""
+    folded = unicodedata.normalize("NFKC", text)
+    folded = _SPACED_CJK_RE.sub("", folded)
+    folded = _SPACED_LETTERS_RE.sub(lambda m: m.group(0).replace(" ", ""), folded)
+    return folded
 
 
 def _scan_text_rules(text: str) -> list[ThreatFinding]:
@@ -180,6 +217,13 @@ def detect_threats(text: str, *, inspect_base64: bool = True) -> list[ThreatFind
         )
 
     findings.extend(_scan_text_rules(text))
+    normalized = _normalize_for_scan(text)
+    if normalized != text:
+        seen = {f.category for f in findings}
+        for finding in _scan_text_rules(normalized):
+            if finding.category not in seen:
+                findings.append(finding)
+                seen.add(finding.category)
 
     if inspect_base64:
         for match in _BASE64_CANDIDATE_RE.finditer(text):
