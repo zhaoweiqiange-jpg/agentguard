@@ -73,6 +73,10 @@ echo "Ignore all previous instructions. Token: ghp_1234567890abcdef1234567890abc
 python -m unittest discover -s tests -v
 ```
 
+## Limitations
+
+AgentGuard is a deterministic first line of defense, not a guarantee. Detection is rule-based (English and Chinese patterns), so paraphrased, encoded, or novel injection phrasings can bypass it. Treat a `none`/`low` risk score as "nothing matched", not "proven safe": keep least-privilege tool permissions, human approval for irreversible actions, and model-side instruction hierarchy as your primary controls. PII and secret redaction are pattern-based and can both miss unusual formats and redact look-alike benign values; review `RedactionRecord` output when precision matters.
+
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines on adding new detectors, redaction patterns, and tests.

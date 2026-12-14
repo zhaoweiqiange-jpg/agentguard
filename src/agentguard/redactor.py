@@ -20,6 +20,7 @@ _PII_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("email_address", re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")),
     ("phone_number", re.compile(r"(?<!\w)(?:\+?\d{1,3}[\s.-]?)?(?:\(\d{3}\)|\d{3})[\s.-]\d{3}[\s.-]\d{4}(?!\w)")),
     ("ssn", re.compile(r"\b\d{3}-\d{2}-\d{4}\b")),
+    ("cn_mobile_number", re.compile(r"(?<!\d)1[3-9]\d{9}(?!\d)")),
 ]
 
 
@@ -27,7 +28,7 @@ def redact_sensitive(
     text: str,
     *,
     redact_secrets: bool = True,
-    redact_pii: bool = False,
+    redact_pii: bool = True,
 ) -> tuple[str, list[RedactionRecord]]:
     """Redact secrets and optionally PII from text, returning cleaned text and counts."""
     if not text:

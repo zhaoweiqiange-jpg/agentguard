@@ -39,7 +39,7 @@ class FirewallPolicy:
     strip_html_tags: bool = True
     strip_invisible_unicode: bool = True
     redact_secrets: bool = True
-    redact_pii: bool = False
+    redact_pii: bool = True
     neutralize_delimiters: bool = True
     block_on_high_risk: bool = False
     wrap_provenance: bool = True

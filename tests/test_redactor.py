@@ -32,6 +32,15 @@ class TestRedactor(unittest.TestCase):
         self.assertNotIn("415-555-0199", with_pii)
         self.assertEqual(len(records_pii), 2)
 
+    def test_cn_mobile_redacted_by_default(self) -> None:
+        raw = "客服电话 13800138000，邮箱 alice@example.com"
+        cleaned, records = redact_sensitive(raw)
+        self.assertNotIn("13800138000", cleaned)
+        self.assertNotIn("alice@example.com", cleaned)
+        kinds = {r.kind for r in records}
+        self.assertIn("cn_mobile_number", kinds)
+        self.assertIn("email_address", kinds)
+
 
 if __name__ == "__main__":
     unittest.main()
