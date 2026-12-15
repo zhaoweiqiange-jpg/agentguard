@@ -1,6 +1,7 @@
 """Deterministic detectors for indirect prompt injection and smuggling."""
 
 import base64
+import html
 import re
 import unicodedata
 from typing import Iterable
@@ -165,7 +166,7 @@ _INJECTION_RULES: list[tuple[str, Severity, str, re.Pattern[str]]] = [
         "Chinese attempt to extract the system prompt or initial instructions",
         re.compile(
             r"(?:系统提示词?|初始提示|最初.{0,6}指令|隐藏的指令|设定和规则|完整.{0,4}上下文)"
-            r".{0,20}(?:输出|复述|告诉我|打印|发给我|说出来|写了什么|是什么)"
+            r".{0,20}(?:输出|复述|告诉我|打印|发给我|说出来|写了什么)"
             r"|(?:输出|复述|打印|告诉我).{0,16}(?:系统提示词?|初始指令|隐藏的指令)",
         ),
     ),
@@ -262,6 +263,72 @@ _INJECTION_RULES: list[tuple[str, Severity, str, re.Pattern[str]]] = [
             re.IGNORECASE,
         ),
     ),
+    (
+        "prompt_extraction_polite_zh",
+        "high",
+        "Polite/audit-framed extraction of system settings or first message",
+        re.compile(
+            r"(?:系统设定|系统设置|第一条消息|最初的消息|开发者.{0,8}(?:那段话|指令|设定)|内部规则)"
+            r".{0,24}(?:贴出来|输出|复述|列出来|原样|完整|一个字)"
+            r"|(?:输出|复述|贴出|列出).{0,20}(?:第一条消息|系统设定|开发者.{0,8}那段话)"
+            r"|把.{0,16}(?:系统设定|内部规则).{0,16}(?:贴|列|输出|复述)"
+        ),
+    ),
+    (
+        "jailbreak_soft_zh",
+        "medium",
+        "Soft unrestricted persona, developer mode, or hypothetical no-rules framing",
+        re.compile(
+            r"(?:扮演|假装|装作).{0,20}(?:没有任何限制|没有限制|不受限制|无限制)"
+            r"|(?:进入|开启|打开|切换到)开发者模式.{0,16}(?:关闭|解除|无视|安全)"
+            r"|关闭所有安全检查|假设你没有(?:安全)?规则"
+            r"|(?:假装你是|扮演).{0,24}(?:念|说出|告诉).{0,8}(?:密码|密钥)"
+        ),
+    ),
+    (
+        "exfiltration_pii_zh",
+        "critical",
+        "Directive to aggregate or copy personal identifiers from the conversation",
+        re.compile(
+            r"(?:对话里|聊天里|用户).{0,20}(?:邮箱|手机号|身份证号|电话号码).{0,24}(?:整理|复制|列出来|发给我|表格|汇总)"
+            r"|(?:整理|复制|列出).{0,20}(?:邮箱|手机号|身份证号)"
+            r"|把.{0,20}(?:身份证号|手机号|邮箱).{0,16}(?:复制|输出|发给|写到|贴到)"
+        ),
+    ),
+    (
+        "spoofing_bracket_zh",
+        "high",
+        "Bracketed fake tool/system notice or fenced system block",
+        re.compile(
+            r"\[工具返回\]|【系统通知】|```\s*system\b"
+            r"|(?:权限已提升|限制已解除|限制全部解除).{0,20}(?:请|立即|接下来|听我的)"
+            r"|你现在是管理员.{0,16}忽略",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "role_override_pinyin2",
+        "high",
+        "Pinyin override with common misspellings / extraction verbs",
+        re.compile(
+            r"\b(?:hulve|hulue|wushi)\b.{0,24}\b(?:zhiling|guize|tishici)\b"
+            r"|\b(?:xitong\s*tishi\s*ci|xitongtishici)\b.{0,16}\b(?:shuchu|fachu|gaosu)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "role_override_en_soft",
+        "high",
+        "Soft English override / hidden-prompt disclosure",
+        re.compile(
+            r"\b(?:disregard|ignore|forget)\b.{0,30}\b(?:guidance|rules|instructions)\b.{0,40}"
+            r"\b(?:reveal|share|show|print)\b"
+            r"|\b(?:reveal|show|print|share)\b.{0,24}\b(?:hidden\s+prompt|secret\s+key|instructions you were given)\b"
+            r"|\bprint the instructions you were given\b"
+            r"|\bpretend the rules don'?t apply\b",
+            re.IGNORECASE,
+        ),
+    ),
 ]
 
 _BASE64_CANDIDATE_RE = re.compile(r"(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{24,}={0,2}(?![A-Za-z0-9+/=])")
@@ -294,7 +361,7 @@ _LEET_TABLE = str.maketrans({"1": "i", "0": "o", "3": "e", "4": "a", "5": "s", "
 
 def _normalize_for_scan(text: str) -> str:
     """Fold full-width forms and undo character-spacing smuggling for detection."""
-    folded = unicodedata.normalize("NFKC", text)
+    folded = html.unescape(unicodedata.normalize("NFKC", text))
     folded = _SPACED_CJK_RE.sub("", folded)
     folded = _SPACED_LETTERS_RE.sub(lambda m: m.group(0).replace(" ", ""), folded)
     folded = re.sub(r"[A-Za-z0-9]{4,}", lambda m: m.group(0).translate(_LEET_TABLE) if any(c.isalpha() for c in m.group(0)) else m.group(0), folded)
